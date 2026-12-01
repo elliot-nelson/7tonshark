@@ -15,7 +15,26 @@ const fmt = (d: Date) =>
 ---
 
 <Base>
-	<h1>7 ton shark</h1>
+	<div class="breach" slot="hero">
+		<picture>
+			<source
+				type="image/webp"
+				srcset="/img/shark-hero-800.webp 800w, /img/shark-hero-1400.webp 1400w, /img/shark-hero-2400.webp 2400w"
+				sizes="100vw"
+			/>
+			<img
+				src="/img/shark-hero-1400.jpg"
+				srcset="/img/shark-hero-800.jpg 800w, /img/shark-hero-1400.jpg 1400w, /img/shark-hero-2400.jpg 2400w"
+				sizes="100vw"
+				width="2400"
+				height="1398"
+				alt="A painted shark with a red eye and open jaws breaching from a grey sea, gulls wheeling overhead."
+				fetchpriority="high"
+			/>
+		</picture>
+	</div>
+
+	<h1 class="home-title">7 ton shark</h1>
 	<p>The personal website of <a href="/about/">Elliot Nelson</a>.</p>
 
 	<h2>Latest Posts</h2>

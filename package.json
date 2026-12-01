@@ -3,7 +3,8 @@
   "type": "module",
   "version": "4.0.0",
   "description": "The personal website of Elliot Nelson — 7tonshark.com. Built with Astro.",
-  "license": "MIT",
+  "private": true,
+  "license": "UNLICENSED",
   "engines": {
     "node": ">=22.12.0"
   },

@@ -29,7 +29,11 @@ const path = Astro.url.pathname;
 		<meta name="description" content={description ?? siteDescription} />
 		<meta property="og:title" content={title ?? siteTitle} />
 		<meta property="og:description" content={description ?? siteDescription} />
-		<meta name="twitter:card" content="summary" />
+		<meta property="og:image" content={new URL("/img/og-shark.jpg", Astro.site)} />
+		<meta name="twitter:card" content="summary_large_image" />
+		<link rel="icon" href="/favicon.ico" sizes="48x48" />
+		<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 		<link rel="sitemap" href="/sitemap-index.xml" />
 		<link
 			rel="alternate"
@@ -46,7 +50,10 @@ const path = Astro.url.pathname;
 		<a href="#main" class="skip-link">Skip to content</a>
 		<header class="site-header">
 			<div class="wrap">
-				<a href="/" class="site-title">{siteTitle}</a>
+				<a href="/" class="site-title">
+					<img src="/img/shark-mark.png" alt="" width="28" height="28" class="site-mark" />
+					{siteTitle}
+				</a>
 				<nav class="site-nav">
 					{
 						nav.map((item) => (
@@ -63,6 +70,7 @@ const path = Astro.url.pathname;
 				</nav>
 			</div>
 		</header>
+		<slot name="hero" />
 		<main id="main" class="wrap">
 			<slot />
 		</main>
