@@ -21,11 +21,14 @@
     "@astrojs/sitemap": "^3.7.3",
     "@fontsource/geist-mono": "^5.3.0",
     "@fontsource/geist-sans": "^5.3.0",
+    "@observablehq/plot": "^0.6.19",
     "astro": "^7.2.4",
-    "astro-pagefind": "^2.0.1"
+    "astro-pagefind": "^2.0.1",
+    "jsdom": "^31.0.1"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
+    "@types/jsdom": "^30.0.0",
     "pagefind": "^1.5.2",
     "typescript": "^6.0.3"
   }
