@@ -1,0 +1,45 @@
+---
+// Renders an Observable Plot chart to static SVG at build time.
+// No client JavaScript: the page ships the finished <svg>, styled by global CSS.
+//
+//   import Chart from "../../../components/Chart.astro";
+//   <Chart plot={{ marks: [...] }} label="What the chart shows" caption="..." />
+import * as Plot from "@observablehq/plot";
+import { JSDOM } from "jsdom";
+
+interface Props {
+	/** Observable Plot options (marks, scales, facets...). */
+	plot: Plot.PlotOptions;
+	/** Accessible description of what the chart shows. */
+	label: string;
+	caption?: string;
+}
+
+const { plot, label, caption } = Astro.props;
+const { document } = new JSDOM("").window;
+
+const el = Plot.plot({
+	width: 680,
+	marginTop: 24,
+	marginBottom: 46,
+	...plot,
+	// Axis titles sit on their own line below the tick labels
+	x: { labelOffset: 40, ...plot.x },
+	style: {
+		fontFamily: "var(--font-sans)",
+		fontSize: "12.5px",
+		color: "var(--fg)",
+		background: "transparent",
+		overflow: "visible",
+		...(typeof plot.style === "object" ? plot.style : {}),
+	},
+	ariaLabel: label,
+	document,
+});
+const html = el.outerHTML;
+---
+
+<figure class="chart">
+	<Fragment set:html={html} />
+	{caption && <figcaption>{caption}</figcaption>}
+</figure>
