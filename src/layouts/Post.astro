@@ -1,5 +1,7 @@
 ---
 import Base from "./Base.astro";
+import { getImage } from "astro:assets";
+import type { ImageMetadata } from "astro";
 import { visibleTags } from "../lib/posts";
 
 interface Props {
@@ -8,11 +10,17 @@ interface Props {
 	date: Date;
 	tags?: string[];
 	draft?: boolean;
+	cardImage?: ImageMetadata;
 	prev?: { slug: string; title: string };
 	next?: { slug: string; title: string };
 }
 
-const { title, description, date, tags = [], draft, prev, next } = Astro.props;
+const { title, description, date, tags = [], draft, cardImage, prev, next } = Astro.props;
+
+// Social crawlers (LinkedIn, X, Facebook) need a raster image, not SVG.
+const card = cardImage
+	? await getImage({ src: cardImage, format: "png", width: 1200 })
+	: undefined;
 const displayTags = visibleTags(tags);
 
 const readableDate = date.toLocaleDateString("en-US", {
@@ -24,7 +32,12 @@ const readableDate = date.toLocaleDateString("en-US", {
 const isoDate = date.toISOString().slice(0, 10);
 ---
 
-<Base title={title} description={description}>
+<Base
+	title={title}
+	description={description}
+	image={card?.src}
+	article={{ publishedTime: date }}
+>
 	<article class="post-content" data-pagefind-body>
 		{draft && <p class="draft-badge">Draft — not published in production</p>}
 		<h1>{title}</h1>

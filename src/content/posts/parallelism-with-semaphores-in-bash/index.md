@@ -3,7 +3,7 @@ title: Parallelism with Semaphores in Bash
 date: 2024-09-26
 tags: [dev, bash]
 description: Run threads in parallel in Bash using a mkfifo semaphore.
-cardImage: /img/parallelism-with-semaphores-in-bash.png
+cardImage: ./banner.png
 ---
 
 ![Parallelism with Semaphores in Bash](./banner.png)
