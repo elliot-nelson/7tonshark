@@ -2,7 +2,7 @@
 title: Fencing Tokens
 description: "Dive into fencing tokens: a mechanism for locked resources to reject writes from previous lock holders after a newer lock holder has begun writing."
 date: 2026-12-16
-cardImage: ./fencing-timeline.png
+cardImage: ./card.png
 tags: [dev, musings]
 ---
 
