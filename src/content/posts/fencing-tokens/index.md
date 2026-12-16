@@ -23,6 +23,12 @@ One proposed fix for this situation is a **fencing token**: a monotonically incr
 3. Lease expires and `WorkerB` acquires lock (token=`34`) and starts writing.
 4. `WorkerA` finally unfreezes and starts writing data again, but gets an error (token `33` is lower than `34`).
 
+<div class="borderless">
+
+![Fencing Token in Action](./fencing-timeline.svg)
+
+</div class="borderless">
+
 ## Fences must be atomic
 
 Where a fencing token gets checked matters. If the worker does the checking itself, we are just reintroducing the race that our lock was intended to solve in the first place. For example, imagine this worker code:
