@@ -1,6 +1,7 @@
 ---
 import Base from "../../layouts/Base.astro";
 import { getSortedPosts, postSlug, visibleTags, type Post } from "../../lib/posts";
+import { tagDescriptionHtml, tagDescriptionText } from "../../lib/tags";
 
 export async function getStaticPaths() {
 	const posts = await getSortedPosts();
@@ -25,9 +26,10 @@ const fmt = (d: Date) =>
 	});
 ---
 
-<Base title={`#${tag}`} description={`Posts tagged ${tag}.`}>
+<Base title={`#${tag}`} description={tagDescriptionText(tag)}>
 	<p class="tags-backlink"><a href="/tags/">← All tags</a></p>
 	<h1>#{tag}</h1>
+	<p class="tag-description" set:html={tagDescriptionHtml(tag)} />
 	<ul class="postlist">
 		{
 			posts.map((post) => (

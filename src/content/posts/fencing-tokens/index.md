@@ -3,7 +3,7 @@ title: Fencing Tokens
 description: "Dive into fencing tokens: a mechanism for locked resources to reject writes from previous lock holders after a newer lock holder has begun writing."
 date: 2026-12-16
 cardImage: ./card.png
-tags: [dev, musings]
+tags: [distributedsystems]
 ---
 
 In any distributed system, acquiring a lock has to have some specified _lease duration_. If the current holder of the lock loses power, crashes, becomes disconnected from the network, etc., the rest of the system needs some way to recover: a lease expiration allows the next worker in line to grab the lock and continue working.

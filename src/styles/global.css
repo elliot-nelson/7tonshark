@@ -263,6 +263,43 @@ main {
 	font-variant-numeric: tabular-nums;
 }
 
+/* /tags/ — one row per tag: name + count, then its description */
+.tagdirectory {
+	list-style: none;
+	margin: 2rem 0 0;
+	padding: 0;
+}
+.tagdirectory li {
+	padding: 0.85rem 0;
+	border-top: 1px solid var(--rule);
+}
+.tagdirectory li:last-child {
+	border-bottom: 1px solid var(--rule);
+}
+.tagdirectory-head {
+	display: flex;
+	align-items: baseline;
+	gap: 0.6rem;
+}
+.tagdirectory-head a {
+	color: var(--fg-strong);
+	text-decoration: none;
+	font-weight: 600;
+}
+.tagdirectory-head a:hover {
+	color: var(--accent);
+}
+.tagdirectory-desc {
+	margin: 0.2rem 0 0;
+	color: var(--fg-muted);
+	font-size: 0.95rem;
+}
+.tag-description {
+	margin: -0.5rem 0 1.5rem;
+	color: var(--fg-muted);
+	font-style: italic;
+}
+
 .tags-backlink {
 	margin: 0 0 1rem;
 	font-size: 0.9rem;

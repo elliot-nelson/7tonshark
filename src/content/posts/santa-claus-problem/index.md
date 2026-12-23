@@ -2,7 +2,7 @@
 title: The Santa Claus Problem
 description: Santa, nine reindeer, ten elves, and a 30-year-old bug. Modeling a classic concurrency puzzle in TLA+, finding the flaw in the original solution, and fixing it.
 date: 2026-12-23
-tags: [dev, musings]
+tags: [distributedsystems]
 cardImage: ./santa.png
 ---
 

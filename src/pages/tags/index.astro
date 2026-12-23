@@ -1,18 +1,24 @@
 ---
 import Base from "../../layouts/Base.astro";
 import { getTagsWithCounts } from "../../lib/posts";
+import { tagDescriptionHtml } from "../../lib/tags";
 
 const tags = await getTagsWithCounts();
 ---
 
 <Base title="Tags" description="Browse all topics on 7 ton shark.">
 	<h1>Tags</h1>
-	<ul class="taglist">
+	<ul class="tagdirectory">
 		{
 			tags.map(({ tag, count }) => (
 				<li>
-					<a href={`/tags/${tag}/`}>#{tag}</a>
-					<span class="taglist-count">{count}</span>
+					<div class="tagdirectory-head">
+						<a href={`/tags/${tag}/`}>#{tag}</a>
+						<span class="taglist-count">
+							{count} {count === 1 ? "post" : "posts"}
+						</span>
+					</div>
+					<p class="tagdirectory-desc" set:html={tagDescriptionHtml(tag)} />
 				</li>
 			))
 		}
