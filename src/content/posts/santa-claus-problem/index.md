@@ -1,6 +1,6 @@
 ---
 title: The Santa Claus Problem
-description: Santa, Nine Reindeer, and Ten Elves: tackling a classic concurrency puzzle using TLA+, prove the flaw in the original solution, and then fix it.
+description: "Santa, nine eeindeer, and ten elves: tackle a classic concurrency puzzle using TLA+, prove the flaw in the original solution, and then fix it."
 date: 2026-12-23
 tags: [distributedsystems]
 cardImage: ./santa.png
