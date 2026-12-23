@@ -1,10 +1,9 @@
 ---
 title: The Santa Claus Problem
 description: Santa, nine reindeer, ten elves, and a 30-year-old bug. Modeling a classic concurrency puzzle in TLA+, finding the flaw in the original solution, and fixing it.
-date: 2026-12-22
+date: 2026-12-23
 tags: [dev, musings]
 cardImage: ./santa.png
-draft: true
 ---
 
 Santa Claus is sleeping in his study at the North Pole, and has left strict instructions for his elves, since he wants to be well-rested for Christmas. Santa should be woken up only if:
@@ -141,7 +140,7 @@ Next ==
 Spec == Init /\ [][Next]_<<santa, hut, sleigh, stuck, study>>
 ```
 
-In TLA+, your main definition typically looks like the boilerplate above: define the starting state(s), define the list of possible state transitions, and then declare the valid _behaviors_ of the system. The syntax is a bit funny, but the way this reads is: for `Spec` to be true, `Init` must be true, and for any known state, _either_ applying `Next` to that state must be true _or_ we can do nothing and stay in the same state.
+In TLA+, your main definition typically looks like the boilerplate above: define the starting state(s), define the list of possible state transitions, and then declare the valid behaviors of the system. (The \/ operator means "or", so Next is "any one of these steps".) The Spec syntax is a bit funny, but the way it reads is: a run of our system is valid if its first state satisfies Init, and every step after that is either a Next step, or a step where nothing in <<santa, hut, sleigh, stuck, study>> changes at all.
 
 When we run TLC on our spec to check it, we provide a small configuration file; here's ours:
 
