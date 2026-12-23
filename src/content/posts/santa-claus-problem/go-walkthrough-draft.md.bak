@@ -1,0 +1,732 @@
+---
+title: The Santa Claus Problem
+description: Santa, nine reindeer, ten elves, and a single piece of chalk. Working through a classic concurrency puzzle, one bug at a time, just in time for Christmas.
+date: 2026-12-22
+tags: [dev, musings]
+draft: true
+---
+
+Santa Claus is sleeping in his shop at the North Pole, and has left strict instructions for his elves, since he wants to be well-rested for Christmas. Santa should be woken up only if:
+
+1. All nine reindeer are back from their vacation in the South Pacific, _or_
+2. Three elves are having trouble making toys and need help.
+
+If _fewer_ than three elves are having problems, they should wait until they have a group of three, so Santa can help them all at once. If _more_ than three are having a problem, the remaining elves should wait outside until they can assemble their own group of three _and_ the three elves already in Santa's workshop have returned.
+
+The reindeer are really enjoying their vacation, and are going to wait until the last possible moment to return. So, if Santa wakes up and finds nine reindeer back from vacation _and_ three elves waiting for help, getting the sleigh ready takes priority -- the elves can wait until after Christmas. The last reindeer to arrive is responsible for waking up Santa, while the rest wait in the warming hut, waiting to be harnessed.
+
+Implement Santa using concurrent threads for Santa, his 9 reindeer, and 10 elves.
+
+## An exercise in concurrency
+
+This story is the **Santa Claus Problem**, introduced by John Trono in his short paper [A new exercise in concurrency](https://doi.org/10.1145/187387.187391) from 1994. The idea was to use locks, mutexes, semaphores, whatever concurrency tools you had available to implement all threads properly, avoiding deadlocks and any unnecessary wake-up calls for Santa.
+
+Let's dive into this puzzle with Golang!
+
+To kick it off, imagine we have some functions (not yet implemented) representing the behavior of our 3 main types of actors. Our `main` function can look something like this:
+
+```go
+func main() {
+    go santa()
+    for i := 0; i < 10; i++ {
+        go elf()
+    }
+    for i := 0; i < 9; i++ {
+        go reindeer()
+    }
+    select {} // block forever
+}
+```
+
+We'll also define some placeholder functions -- for our purposes, they are essentially random sleeps.
+
+```go
+func makeToysUntilStuck() {
+    // Elves call this to make some toys
+    time.Sleep(rand.N(500 * time.Millisecond))
+}
+
+func getHelp() {
+    // Elves call this when three of them are ready for help
+    fmt.Println("Hey Santa! We need help!")
+}
+
+func vacation() {
+    // Reindeer call this to take a vacation
+    time.Sleep(rand.N(5 * time.Second))
+}
+
+func getHitched() {
+    // Reindeer call this to hitch up to the sleigh
+    fmt.Println("Hitched up!")
+}
+
+func helpElves() {
+    // Santa calls this to assist the elves in his workshop
+    time.Sleep(rand.N(100 * time.Millisecond))
+}
+
+func deliverToys() {
+    // Santa calls this when he leaves on his sleigh
+    fmt.Println("Delivering toys!")
+    time.Sleep(rand.N(10 * time.Second))
+}
+```
+
+## The Elves
+
+Santa only wants to be woken up by the _third_ stuck elf, so the elves need to count themselves. We need something like this:
+
+```go
+var elfCount int
+
+func elf() {
+    for {
+        makeToysUntilStuck()
+
+        elfCount++
+        if elfCount == 3 {
+            wakeSanta.Signal(1)
+        }
+
+        // ... wait for Santa ...
+    }
+}
+```
+
+However, `elfCount++` is not thread-safe: it reads the count, adds one, and writes it back, so it is only a matter of time before we end up overwriting a previous value and sending 4 elves to the workshop. To prevent this, we need a simple mutex, which must be held to interact with the count:
+
+```go
+var elfLock sync.Mutex
+
+elfLock.Lock()
+elfCount++
+if elfCount == 3 {
+    wakeSanta.Signal(1)
+}
+elfLock.Unlock()
+```
+
+That fixes the "4 elf" problem, but we have another. While the first three elves are in the workshop, a fourth elf wanders up for help, grabs the lock, and bumps the count to 4. Who resets the count back to zero, and when? And how do we prevent the next group of three from trying to wake up Santa when he's busy with the group of elves in his workshop?
+
+The trick is that the third elf should not release the lock until their group is done getting help. This way the other elves waiting for help are stuck waiting to acquire the lock, and Santa can reset the count when the study is empty.
+
+```go
+var (
+    elfLock    sync.Mutex
+    elfCount   int
+    comeIn     = NewSemaphore(0) // "Come in!"
+    backToWork = NewSemaphore(0) // "Back to work!"
+    inStudy    = NewSemaphore(0) // head count
+)
+
+func elf() {
+    for {
+        makeToysUntilStuck()
+
+        elfLock.Lock()
+        elfCount++
+        if elfCount == 3 {
+            wakeSanta.Signal(1)
+            // Keep holding the lock! Santa will unlock it.
+        } else {
+            elfLock.Unlock()
+        }
+
+        comeIn.Wait()
+        getHelp()
+        inStudy.Signal(1)
+        backToWork.Wait()
+        inStudy.Signal(1)
+    }
+}
+```
+
+After counting themselves, each elf waits for Santa to say "Come in!", gets help, and checks in with `inStudy`. Then they wait for "Back to work!" and check in one more time on the way out. We'll see why all that checking in is necessary in a minute.
+
+
+
+## A semaphore
+
+A semaphore is just a counter with two operations: `Wait` blocks until the count is above zero, then takes one; `Signal` adds to the count, waking up anyone who was waiting.
+
+Go doesn't actually ship a semaphore you can wait on in one goroutine and signal from another, so here's a small one built out of a mutex and a condition variable:
+
+```go
+type Semaphore struct {
+    mu    sync.Mutex
+    cond  *sync.Cond
+    count int
+}
+
+func NewSemaphore(n int) *Semaphore {
+    s := &Semaphore{count: n}
+    s.cond = sync.NewCond(&s.mu)
+    return s
+}
+
+func (s *Semaphore) Wait() {
+    s.mu.Lock()
+    for s.count == 0 {
+        s.cond.Wait()
+    }
+    s.count--
+    s.mu.Unlock()
+}
+
+func (s *Semaphore) Signal(n int) {
+    s.mu.Lock()
+    s.count += n
+    s.mu.Unlock()
+    s.cond.Broadcast()
+}
+```
+
+(Real Go code would almost always reach for a channel here instead, but this is the tool Trono had in mind.)
+
+Santa's bed is a semaphore that starts at zero. Santa calls `Wait()` on it and falls asleep, and whoever needs him calls `Signal(1)`:
+
+```go
+var wakeSanta = NewSemaphore(0)
+```
+
+## The elves, take one
+
+Santa only wants to be woken up by the _third_ stuck elf, so the elves need to count themselves. The obvious first try:
+
+```go
+var elfCount int
+
+func elf() {
+    for {
+        makeToysUntilStuck()
+
+        elfCount++
+        if elfCount == 3 {
+            wakeSanta.Signal(1)
+        }
+
+        // ... wait for Santa ...
+    }
+}
+```
+
+This is broken, and `go run -race` will tell you so immediately. `elfCount++` looks like one step, but it's really three: read the count, add one, write it back. If the count is 2 and two elves get stuck at the same moment, they can both read 2, both write 3, and both wake Santa -- for a group that now has four elves in it.
+
+So, we protect the count with a mutex. Only the goroutine holding `elfLock` is allowed to read or write `elfCount`:
+
+```go
+var elfLock sync.Mutex
+
+elfLock.Lock()
+elfCount++
+if elfCount == 3 {
+    wakeSanta.Signal(1)
+}
+elfLock.Unlock()
+```
+
+## The fourth elf
+
+That fixes the counting, but there's a sneakier problem. While the first three elves are in Santa's study, a fourth elf gets stuck, grabs the lock, and bumps the count to 4. Then 5, then 6. Who resets the count back to zero, and when? And what stops the _next_ group of three from waking Santa while he's still busy with the first?
+
+The trick is that the third elf doesn't release the lock. They signal Santa and keep holding `elfLock`, so every other stuck elf queues up on `elfLock.Lock()` until the current group is completely done. Santa is the one who resets the count and unlocks it, once the study is empty.
+
+(Unlocking a mutex from a _different_ goroutine than the one that locked it would be illegal in a lot of languages, but Go explicitly allows it. Elsewhere, you'd use a semaphore that starts at 1 instead.)
+
+Here's the full elf:
+
+```go
+var (
+    elfLock    sync.Mutex // guards elfCount
+    elfCount   int
+    comeIn     = NewSemaphore(0) // "Come in!"
+    backToWork = NewSemaphore(0) // "Back to work!"
+    inStudy    = NewSemaphore(0) // head count
+)
+
+func elf() {
+    for {
+        makeToysUntilStuck()
+
+        elfLock.Lock()
+        elfCount++
+        if elfCount == 3 {
+            wakeSanta.Signal(1)
+        } else {
+            elfLock.Unlock()
+        }
+
+        comeIn.Wait()
+        getHelp()
+        inStudy.Signal(1)
+        backToWork.Wait()
+        inStudy.Signal(1)
+    }
+}
+```
+
+After counting themselves, each elf waits for Santa to say "Come in!", gets help, and checks in with `inStudy`. Then they wait for "Back to work!" and check in one more time on the way out. We'll see why all that checking in is necessary in a minute.
+
+## The reindeer
+
+The reindeer count themselves the same way, with their own lock and their own count. (If they shared the elves' lock, a group of elves in Santa's study could hold up Christmas.) The ninth reindeer back from vacation wakes Santa:
+
+```go
+var (
+    reindeerLock  sync.Mutex // guards reindeerCount
+    reindeerCount int
+    hitchUp       = NewSemaphore(0) // "Hitch up!"
+    unhitch       = NewSemaphore(0) // "Unhitch!"
+    atSleigh      = NewSemaphore(0) // head count
+)
+
+func reindeer() {
+    for {
+        vacation()
+
+        reindeerLock.Lock()
+        reindeerCount++
+        if reindeerCount == 9 {
+            wakeSanta.Signal(1)
+        }
+        reindeerLock.Unlock()
+
+        hitchUp.Wait()
+        getHitched()
+        atSleigh.Signal(1)
+        unhitch.Wait()
+        atSleigh.Signal(1)
+    }
+}
+```
+
+The reindeer don't need the hold-the-lock trick: there are exactly nine of them, and none of them can come back from next year's vacation until Santa has unhitched all nine.
+
+## Santa
+
+Finally, Santa himself:
+
+```go
+func santa() {
+    for {
+        wakeSanta.Wait()
+
+        // Reindeer first.
+        reindeerLock.Lock()
+        reindeerReady := reindeerCount == 9
+        if reindeerReady {
+            reindeerCount = 0
+        }
+        reindeerLock.Unlock()
+
+        if reindeerReady {
+            hitchUp.Signal(9)
+            headCount(atSleigh, 9)
+            deliverToys()
+            unhitch.Signal(9)
+            headCount(atSleigh, 9)
+        } else {
+            // Not the reindeer, so it was the elves. Their lock is held
+            // by the third elf, so we leave elfCount alone.
+            comeIn.Signal(3)
+            headCount(inStudy, 3)
+            helpElves()
+            backToWork.Signal(3)
+            headCount(inStudy, 3)
+
+            // Study is empty: reset the count and release the lock.
+            elfCount = 0
+            elfLock.Unlock()
+        }
+    }
+}
+
+func headCount(s *Semaphore, n int) {
+    for i := 0; i < n; i++ {
+        s.Wait()
+    }
+}
+```
+
+Every time Santa wakes up, he checks the reindeer _first_ -- that's how the reindeer get priority. If all nine are back, the elves can wait.
+
+It's safe for Santa to assume "if it's not the reindeer, it must be the elves", because every signal on `wakeSanta` means exactly one complete group is waiting. If the elves and the reindeer both signal, Santa wakes up twice, and handles the reindeer first.
+
+## Nobody's in the room
+
+So what's with all the head counts? Why can't Santa just do this?
+
+```go
+comeIn.Signal(3)
+helpElves()
+backToWork.Signal(3)
+```
+
+Because signaling a semaphore doesn't mean the other goroutine has _done_ anything. It just means it's allowed to start. When Santa calls `comeIn.Signal(3)`, the three elves are now runnable, but they might not actually get scheduled for a while. Meanwhile, Santa marches straight into `helpElves()` and explains how to fix the toy train's wiring to an empty room.
+
+(This is not a hypothetical. My first attempt at this puzzle skipped the head count, and Santa promptly started consulting with zero elves.)
+
+So after each signal, Santa waits for every member of the group to check in: all nine reindeer in their harnesses before takeoff, all three elves in their chairs before he starts talking, and everyone gone before the next group can start.
+
+## One semaphore, two meanings
+
+Here's one more bug that bit me while writing this. My first version used a single `studyDoor` semaphore for both "Come in!" and "Back to work!" -- after all, it's the same door.
+
+Santa calls `studyDoor.Signal(3)`, and the three elves each call `Wait()` to get in. But a semaphore is just a number; it doesn't know which elf each signal was meant for. One fast elf can grab a signal, walk in, get help, check in -- and then grab a _second_ signal, which it treats as "Back to work!", before the slowest elf has even woken up. Santa's head count still adds up to three -- but one of those check-ins was an elf on its way _out_, and Santa ends up consulting with two elves.
+
+The fix is a separate semaphore for each instruction: `comeIn` and `backToWork`, `hitchUp` and `unhitch`.
+
+---
+
+
+  Ran 3 shell commands · 1 failed
+
+Here's the lock-and-semaphore version. Every piece of the story becomes a variable: each chalkboard is an int, each piece of
+chalk is a sync.Mutex, and the bell, the doors and the head counts are semaphores. Go's standard library has no counting
+semaphore you can signal from another goroutine, so the first 25 lines build one from a mutex and a condition variable.
+
+// A counting semaphore: Wait blocks until the count is > 0, then takes one.
+type Semaphore struct {
+        mu    sync.Mutex
+        cond  *sync.Cond
+        count int
+}
+
+func NewSemaphore(n int) *Semaphore {
+        s := &Semaphore{count: n}
+        s.cond = sync.NewCond(&s.mu)
+        return s
+}
+
+func (s *Semaphore) Wait() {
+        s.mu.Lock()
+        for s.count == 0 {
+                s.cond.Wait()
+        }
+        s.count--
+        s.mu.Unlock()
+}
+
+func (s *Semaphore) Signal(n int) {
+        s.mu.Lock()
+        s.count += n
+        s.mu.Unlock()
+        s.cond.Broadcast()
+}
+
+var (
+        bell = NewSemaphore(0) // Santa sleeps here
+
+        elfChalk   sync.Mutex // guards elfBoard
+        elfBoard   int
+        comeIn     = NewSemaphore(0) // "Come in!"
+        backToWork = NewSemaphore(0) // "Back to work!"
+        inStudy    = NewSemaphore(0) // head count
+
+        reindeerChalk sync.Mutex // guards reindeerBoard
+        reindeerBoard int
+        hitchUp       = NewSemaphore(0) // "Hitch up!"
+        unhitch       = NewSemaphore(0) // "Unhitch!"
+        atSleigh      = NewSemaphore(0) // head count
+)
+
+func santa() {
+        for {
+                bell.Wait()
+
+                // Reindeer first.
+                reindeerChalk.Lock()
+                reindeerReady := reindeerBoard == 9
+                if reindeerReady {
+                        reindeerBoard = 0
+                }
+                reindeerChalk.Unlock()
+
+                if reindeerReady {
+                        hitchUp.Signal(9)
+                        headCount(atSleigh, 9)
+                        deliverToys()
+                        unhitch.Signal(9)
+                        headCount(atSleigh, 9)
+                } else {
+                        // Not the reindeer, so it was the elves. Their chalk is in
+                        // someone's pocket, so we don't touch their board.
+                        comeIn.Signal(3)
+                        headCount(inStudy, 3)
+                        helpElves()
+                        backToWork.Signal(3)
+                        headCount(inStudy, 3)
+
+                        // Study is empty: erase the board, put the chalk back.
+                        elfBoard = 0
+                        elfChalk.Unlock()
+                }
+        }
+}
+
+func headCount(s *Semaphore, n int) {
+        for i := 0; i < n; i++ {
+                s.Wait()
+        }
+}
+
+func elf() {
+        for {
+                makeToysUntilStuck()
+
+                elfChalk.Lock()
+                elfBoard++
+                if elfBoard == 3 {
+                        bell.Signal(1)
+                        // Pocket the chalk: don't Unlock. Santa puts it back.
+                } else {
+                        elfChalk.Unlock()
+                }
+
+                comeIn.Wait()
+                getHelp()
+                inStudy.Signal(1)
+                backToWork.Wait()
+                inStudy.Signal(1)
+        }
+}
+
+func reindeer() {
+        for {
+                vacation()
+
+                reindeerChalk.Lock()
+                reindeerBoard++
+                if reindeerBoard == 9 {
+                        bell.Signal(1)
+                }
+                reindeerChalk.Unlock()
+
+                hitchUp.Wait()
+                getHitched()
+                atSleigh.Signal(1)
+                unhitch.Wait()
+                atSleigh.Signal(1)
+        }
+}
+
+I ran it under go run -race for 3 seconds with 10 elves and 9 reindeer. It completed 76,580 consultations and 1,636 sleigh trips. There were no race reports, and no assertion caught a group with the wrong number of elves or reindeer. The test file is /private/tmp/claude-501/s/667651395052/scratchpad/santa/locks/main.go.                                                                                                                                                                               Worth knowing before you use it:
+
+- My first version had a new bug, and it might deserve a section. I used one semaphore per door for both "Come in!" and "Back to work!". Santa signals 3, and a fast elf takes a token, goes in, then immediately takes a second token as its "back to work" and leaves. The race detector didn't catch it; my assertion did: "consulting with 2 elves". A semaphore is just a count, so it doesn't know which elf a token was meant for. The fix was separate comeIn and backToWork semaphores. In story terms, Santa yells "Come in!" three times, and one elf counts it as two instructions.
+- Pocketing the chalk works literally in Go. The docs explicitly allow one goroutine to lock a sync.Mutex and a different one to unlock it. Java's ReentrantLock or a pthread mutex wouldn't allow that, so in those you'd use a binary semaphore instead. That's what Downey does with his elfTex.
+- Santa puts the chalk back, not the last elf. Your post says the last elf out erases the board. In code, the three elves leaving at once would have to count themselves out without the chalk, which is another race. Santa already does the "wait until everyone's gone" head count, so he's the natural one to erase the board. If you want the code and the story to match, line 73 could say "when the study is empty, Santa erases the board and puts the chalk back."
+- Why "if it's not the reindeer, it's the elves" is safe. Every ring of the bell means exactly one complete group. Santa resets the reindeer board in the same 
+
+
+In Golang,
+
+
+. Santa, the elves, and the reindeer are all threads (or processes), and each fix we made in the story is a standard concurrency tool:
+
+This story is the **Santa Claus Problem**, introduced by John Trono in 1994 in a short paper called 
+
+[A new exercise in concurrency](https://doi.org/10.1145/187387.187391). Santa, the elves, and the reindeer are all threads (or processes), and each fix we made in the story is a standard concurrency tool:
+
+                                                                                         Right, I left that out of the snippet. It's in the test file, along with stub versions of getHelp, vacation and the rest.
+main() just launches all 20 goroutines:
+
+func main() {
+        go santa()
+        for i := 0; i < 10; i++ {
+                go elf()
+        }
+        for i := 0; i < 9; i++ {
+                go reindeer()
+        }
+        select {} // block forever and let the North Pole run
+}
+
+All the variables are package-level, so everyone shares them, and they already start in the right state when the program
+starts. Both boards are at 0, both pieces of chalk are unlocked, and every semaphore is at 0. The program never needs a
+"start" signal:
+
+- Santa immediately calls bell.Wait() and falls asleep.
+- Each reindeer calls vacation(), and each elf calls makeToysUntilStuck(). In the test those are random short sleeps.
+- From then on, the goroutines only interact through the boards, the chalk and the semaphores.
+
+The select {} at the end matters, because a Go program exits as soon as main returns, killing every goroutine with it. Anempty select blocks forever. My test used time.Sleep(3 * time.Second) there instead, then printed the totals.           
+For the post, I'd add this main() at the bottom of the snippet. It's only ten lines, and it answers exactly the question you
+just asked. I'd also mention in a sentence that getHelp, getHitched, helpElves, deliverToys, vacation and makeToysUntilStuck
+are left as an exercise, meaning they're just prints and sleeps.
+
+The same gap exists in the channel version that's in the post now. Its main has more to do, since it creates the channels and
+starts the two door goroutines:                                                                                           
+func main() {
+        reindeerArrive, elfArrive := make(chan chan string), make(chan chan string)                                                  sleigh, study := make(chan group), make(chan group)                                                                  
+        go door(9, reindeerArrive, sleigh)
+        go door(3, elfArrive, study)
+
+
+
+
+
+  Ran 1 shell command
+
+You're right. Trono's puzzle is one paragraph of requirements, and all the ways to get it wrong are our additions. Here's his statement as quoted in Downey's Little Book of Semaphores (Downey got it from Stallings's OS textbook, who credits Trono):
+
+Santa Claus sleeps in his shop at the North Pole and can only be awakened by either (1) all nine reindeer being back from their vacation in the South Pacific, or (2) some of the elves having difficulty making toys; to allow Santa to get some sleep, the elves can only wake him when three of them have problems. When three elves are having their problems solved, any other elves wishing to visit Santa must wait for those elves to return. If Santa wakes up to find three elves waiting at his shop's door, along with the last reindeer having come back from the tropics, Santa has decided that the elves can wait until after Christmas, because it is more important to get his sleigh ready. (It is assumed that the reindeer do not want to leave the tropics, and therefore they stay there until the last possible moment.) The last reindeer to arrive must get Santa while the others wait in a warming hut before being harnessed to the sleigh.
+
+That's the whole puzzle: "here are the rules, write the semaphores." Here's where each part of your post comes from.
+
+Trono's:
+- Santa asleep, woken only by all nine reindeer or by three stuck elves
+- Other elves wait while a group of three is with Santa
+- Reindeer beat elves
+- The last reindeer wakes Santa, and the warming hut is in the original
+
+
+
+It's December at the North Pole, and Santa is _tired_. He spends most of the month napping in his workshop, and he'd like to keep it that way. There are only two things worth waking up for:
+
+1. **The reindeer.** All nine of them are on vacation in the South Pacific, and they won't come back until the last possible moment. When the _last_ reindeer returns, Santa needs to wake up, hitch all nine to the sleigh, and go deliver toys.
+2. **The elves.** Santa's ten elves spend their days building toys, and every so often one of them gets stuck and needs Santa's help. But Santa refuses to be woken up for one confused elf -- the elves have to wait until there are **three** of them with problems, and then Santa will help all three at once in his study. While those three are in the study, any other elves with problems have to wait their turn.
+
+And one last rule: if Santa wakes up and finds _both_ a group of elves and a full team of reindeer waiting for him, the reindeer win. The elves can wait until after Christmas.
+
+That's it. It sounds like the kind of thing you could organize with a sticky note on the door. Let's see how it goes.
+
+## Just ring the bell
+
+Outside Santa's bedroom hangs a big brass bell. The first plan is simple: whenever an elf gets stuck, they ring the bell.
+
+This lasts about an hour. With ten elves, _somebody_ is always stuck, so the bell is always ringing, and Santa never sleeps. He needs a way for the elves to count themselves, so that only the _third_ stuck elf rings the bell.
+
+## The chalkboard
+
+So, next to the bell, Santa hangs a chalkboard. The new rule: when an elf gets stuck, they go to the chalkboard, look at the number written there, erase it, and write down that number plus one. If the new number is **3**, they ring the bell; otherwise, they sit down and wait.
+
+This works great, until the afternoon that two elves, Jingle and Tinsel, get stuck at the same moment.
+
+1. The board says **2** (two elves are already waiting).
+2. Jingle walks up and reads **2**.
+3. Tinsel walks up and reads **2**.
+4. Jingle erases it and writes **3**, then rings the bell.
+5. Tinsel erases it and writes **3**, then rings the bell.
+
+Now there are _four_ elves waiting outside a study built for three, the board says 3, and Santa has been woken up twice for the same group. Nobody broke the rules; the problem is that "read the number, then write the number" is two separate steps, and someone else snuck in between them.
+
+The fix: Santa leaves exactly _one_ piece of chalk next to the board. You aren't allowed to read the board or write on it unless you're holding the chalk. If someone else has the chalk, you stand in line and wait for them to put it down. Now Jingle and Tinsel can't both read **2** -- whoever gets the chalk second will see Jingle's **3** and know they're not part of this group.
+
+## The fourth elf
+
+The chalk solves the counting problem, but there's another problem lurking. Jingle, Tinsel and Sprocket are in the study with Santa. Meanwhile, a fourth elf gets stuck, picks up the chalk, and reads **3**. Is that "three elves waiting", or "three elves currently in the study"? Should they write **4**? Or start a new group at **1**? And when the next three elves get stuck, do they ring the bell while Santa is still busy with the first group?
+
+Here's a clever fix: when the third elf writes **3** and rings the bell, they _don't put the chalk back_. They put it in their pocket and take it into the study with them. Every other elf who gets stuck now has to wait in line for the chalk, which is currently sitting in Sprocket's pocket. When the group is done, the last elf out of the study erases the board back to **0** and puts the chalk back on the ledge, and the line can start moving again.
+
+By holding on to the chalk for longer, the elves have turned "three elves wait, ring the bell, get helped, and leave" into one _uninterruptible_ operation, as far as all the other elves are concerned.
+
+## Here come the reindeer
+
+The reindeer trickle back from vacation one at a time, and wait in the warming hut until it's time to go. They count themselves the same way the elves do, but with their own chalkboard (and their own chalk, so a group of elves with chalk in their pocket can't hold up Christmas). The ninth reindeer to arrive rings Santa's bell.
+
+To give the reindeer priority, Santa makes one rule for himself: whenever he wakes up, he checks the reindeer's board _first_. If all nine are back, he goes to the sleigh, and any elves waiting at his door are going to have to wait. Only if the reindeer aren't ready does he check on the elves.
+
+Everything's working now. Right?
+
+## Nobody's in the room
+
+On Christmas Eve, the ninth reindeer rings the bell. Santa leaps out of bed, runs to the warming hut, shouts "Hitch up!" through the door, jumps into the sleigh and takes off.
+
+With five reindeer. The other four _heard_ him, but they were still finishing their hot cocoa.
+
+The same bug shows up with the elves. Santa wakes up to the bell, yells "Come in!", walks into the study and starts explaining how to fix the toy train's wiring. He finishes his explanation, and goes back to bed -- just as the three elves, who were putting their tools away when they heard him, wander into an empty study.
+
+This is the sneakiest bug so far. Santa assumed that the moment he _told_ someone to do something, it was done. But telling the reindeer to hitch up doesn't mean they've hitched up; it means they're _allowed_ to start.
+
+The fix is a head count. After Santa shouts "Hitch up!", he waits by the sleigh until he's counted all nine reindeer in their harnesses. After he shouts "Come in!", he waits until all three elves are in their chairs before he starts talking. And when he's done, he waits until all three have _left_ the study before going back to bed, so the next group can't come in while the last one is still finding the door.
+
+Finally, Santa can sleep.
+
+## Back to computers
+
+This story is the **Santa Claus Problem**, introduced by John Trono in 1994 in a short paper called [A new exercise in concurrency](https://doi.org/10.1145/187387.187391). Santa, the elves, and the reindeer are all threads (or processes), and each fix we made in the story is a standard concurrency tool:
+
+| In the story | In your code |
+|---|---|
+| The bell Santa sleeps next to | A _semaphore_ or condition variable that a thread blocks on until it's signaled |
+| Two elves both writing **3** | A _race condition_ (a read-modify-write that got interleaved) |
+| The single piece of chalk | A _mutex_ (lock) |
+| Keeping the chalk in your pocket | Holding a lock across a multi-step operation |
+| The warming hut | A queue of blocked threads, waiting to be released |
+| Checking the reindeer board first | _Priority_ |
+| The head count | A _barrier_ or _rendezvous_ |
+
+The last bug is the one worth remembering. When one thread releases another (signals a semaphore, notifies a condition variable, sends a message), all it has done is make the other thread _runnable_. It hasn't run yet, and there's no telling when it will. Any code that assumes "I signaled it, so it's done" is Santa taking off with five reindeer.
+
+## Santa in Go
+
+For comparison, here's what the whole thing can look like in Go, where unbuffered channels give us a lot of these tools for free. Every elf and reindeer is a `visitor`, carrying their own private channel; the `door` collects visitors into groups of 3 (elves) or 9 (reindeer) and hands each full group to Santa.
+
+```go
+type group []chan string // each member brings their own channel
+
+// The front door: lets visitors through, one full group at a time.
+func door(size int, arrive <-chan chan string, ready chan<- group) {
+	for {
+		g := group{}
+		for len(g) < size {
+			g = append(g, <-arrive)
+		}
+		ready <- g // the group waits here until Santa takes it
+	}
+}
+
+func santa(sleigh, study <-chan group) {
+	for {
+		var g group
+		select {
+		case g = <-sleigh: // reindeer first, if they're already here
+		default:
+			select { // otherwise, sleep until somebody shows up
+			case g = <-sleigh:
+			case g = <-study:
+			}
+		}
+		for _, m := range g {
+			m <- "in" // "Hitch up!" or "Come in!"
+		}
+		for _, m := range g {
+			<-m // head count
+		}
+		// ... deliver toys, or consult on toy R&D ...
+		for _, m := range g {
+			m <- "out"
+		}
+		for _, m := range g {
+			<-m // wait until everyone is gone
+		}
+	}
+}
+
+func visitor(arrive chan<- chan string) {
+	me := make(chan string)
+	for {
+		// ... vacation, or toy-making until something breaks ...
+		arrive <- me
+		<-me // get hitched, or walk into the study
+		me <- "ready"
+		<-me // get unhitched, or walk back to work
+		me <- "done"
+	}
+}
+```
+
+A few things worth pointing out:
+
+- There's no chalk! The `door` goroutine is the only one that ever counts visitors, so there's nothing to race on. Instead of sharing the chalkboard, everyone sends a message to the one elf who's in charge of it.
+- The nested `select` is how we get priority. If more than one case in a Go `select` is ready, Go picks one _at random_, so a single `select` would sometimes pick the elves even when the reindeer were waiting. Checking the sleigh first (with a `default` to fall through) gives the reindeer the first chance.
+- Even with unbuffered channels, we still need the head count. A send on an unbuffered channel completes when the other goroutine _receives_ the message -- not when it has finished doing whatever the message told it to do.
+
+## A final note
+
+The best part of this story is its history. Trono's original paper included a semaphore-based solution of his own, and it turned out to be wrong. In 1998, Mordechai Ben-Ari published [How to solve the Santa Claus problem](https://onlinelibrary.wiley.com/doi/10.1002/(SICI)1096-9128(199805)10:6%3C485::AID-CPE329%3E3.0.CO;2-2), pointing out that Trono's solution assumed a thread released from a semaphore would immediately get to run -- the exact "five reindeer" bug from our story -- and solving it instead with Ada 95's higher-level synchronization tools.
+
+Since then, the problem has become a favorite way to show off concurrency tools. It's in Allen Downey's free [Little Book of Semaphores](https://greenteapress.com/semaphores/) (a great read if you like this sort of thing), and Simon Peyton Jones used it to demonstrate software transactional memory in Haskell in his chapter [Beautiful Concurrency](https://www.microsoft.com/en-us/research/publication/beautiful-concurrency/).
+
+> Personally, I find it comforting that a three-paragraph puzzle about elves tripped up the person who invented it. Concurrency is hard, and it's hard in exactly this way: every individual step looks fine, and the bug lives in the gaps between them.

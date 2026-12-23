@@ -1,0 +1,127 @@
+TLA+ model-checking log for the Santa Claus post
+================================================
+Tools: TLC2 Version 2026.12.16 (tla2tools.jar), Eclipse Temurin JRE 21, 18 workers, Apple Silicon.
+Wall-clock times are TLC's own "Finished in" (plus my notes). All runs are exhaustive
+breadth-first model checking unless noted.
+
+Models
+------
+SantaSimple.tla  Population-level model (counts, not individuals). "Release the reindeer"
+                 and "the reindeer are harnessed" are a single atomic step.
+TronoSanta.tla   Trono's semaphore solution, as outlined in Ben-Ari (1998), one step per
+                 semaphore operation (PlusCal). Counting under the mutex is modeled as one
+                 atomic step (Ben-Ari omits those details; I filled them in, including the
+                 third elf keeping the elf lock). V(s) nine times = one step adding 9.
+                 Also defines SpecImmediate: same code, plus Trono's assumption that a
+                 process released from a semaphore runs before Santa's next step.
+FixedSanta.tla   TronoSanta + "another pair of semaphores" (reindeerDone, elfDone) used as
+                 head counts after each release. (Ben-Ari footnote 2: Trono says the problem
+                 can be fixed with another pair of semaphores. This is my version of that.)
+
+Invariants: SleighOK  == delivering => all reindeer harnessed
+            OfficeOK  == consulting => exactly GroupSize elves in the office
+
+Runs (2026-12-22)
+-----------------
+#  Model / config                         Size (R/E/G)  Result                          States (distinct)  Time
+1  SantaSimple / SantaSimple.cfg          9/10/3        OK                              84                 <1s
+2  TronoSanta / TronoSmall.cfg            3/3/2         SleighOK VIOLATED, 11-state     1,735 (partial)    <1s
+                                                        trace: Santa delivers with 0
+                                                        reindeer harnessed
+3  TronoSanta SpecImmediate /             3/3/2         OK                              10,138             <1s
+   TronoImmSmall.cfg
+4  FixedSanta / FixedSmall.cfg            3/3/2         OK                              18,352             <1s
+5  TronoSanta / (9/10/3, no symmetry,     9/10/3        ABANDONED - killed after >10m   ?                  >10m
+   integer ids; earlier draft)                          without finishing
+(Note: an earlier draft of the invariants checked "Santa is at the S_deliver label";
+ that wrongly failed the immediate-resumption run, since it fires before Santa takes the
+ step. Replaced with explicit delivering/consulting flags.)
+6  TronoSanta / Trono.cfg                 9/10/3        ABANDONED - killed after 9m. With  -                  9m+
+   (model values + SYMMETRY Perms)                      SYMMETRY over 9! + 10! (~4M) permutations,
+                                                        TLC never finished computing the initial
+                                                        state (single core at 100%). Symmetry
+                                                        reduction doesn't scale to groups this big.
+7  TronoSanta / TronoSmall.cfg with      3/3/2         OfficeOK VIOLATED, 11-state     208 (partial)      <1s
+   INVARIANTS OfficeOK only                             trace: Santa consults with 0
+                                                        elves in the office (same bug,
+                                                        elf side)
+
+Scaling runs (exhaustive BFS, no symmetry, 30-minute cap per run)
+   module       spec           R/ E/G  result                                                       states                       wall time
+   FixedSanta   Spec            3/ 3/2  OK                                                           18352 distinct states found  0m05s
+   FixedSanta   Spec            4/ 4/2  OK                                                           232832 distinct states found 0m05s
+   FixedSanta   Spec            5/ 5/3  OK                                                           3927568 distinct states found 0m10s
+   TronoSanta   Spec            5/ 5/3  VIOLATED Invariant SleighOK is violated, trace 15 states     99857 distinct states found  0m05s
+   TronoSanta   SpecImmediate   5/ 5/3  OK                                                           1676186 distinct states found 0m05s
+   TronoSanta   Spec            9/10/3  VIOLATED Invariant OfficeOK is violated, trace 15 states     235067006 distinct states found 22m58s
+   FixedSanta   Spec            6/ 6/3  OK                                                           54465952 distinct states found 1m40s
+   FixedSanta   Spec            9/10/3  STOPPED at cap (3,028,496,417 states generated (154,700,764 s/min), 357,509,611 distinct states found (17,146,183 ds/min), 146,306,875 states left on queue.) 357,509,611 distinct states found 30m05s
+
+Notes on the scaling runs
+- "~5s" small runs are dominated by JVM startup + the runner's 5s polling interval.
+- TronoSanta 9/10/3: BFS reached depth 17 before hitting the violation; the first violation
+  at full size was OfficeOK (elves), not SleighOK.
+- FixedSanta 9/10/3: stopped at the 30m cap at BFS depth 18 (the 6/6/3 run's complete graph
+  had depth 72), 357.5M distinct states, 146M still queued, ~17M new distinct states/min.
+  TLC's on-disk state for all runs reached 55 GB (deleted afterwards).
+
+Counted (anonymous) model - CountedSanta.tla (2026-12-22, ~23:10)
+-----------------------------------------------------------------
+Same algorithm, one action per PlusCal label, but reindeer/elves are counts per code
+position instead of individual processes. Constant Fixed switches Trono vs fixed.
+
+Equivalence check vs FixedSanta + SYMMETRY (exhaustive, both OK):
+   size    PlusCal+SYMMETRY            Counted
+   3/3/2   1,418 states, depth 40      1,418 states, depth 40
+   4/4/2   3,351 states, depth 50      3,351 states, depth 50
+   4/5/3   5,502 states, depth 53      5,502 states, depth 53
+
+Full size and beyond:
+   model          R/ E/G   result                               distinct states   depth  wall time
+   Counted Trono  9/10/3   OfficeOK VIOLATED (14-state trace)   2,310 (partial)   21     <1s
+   Counted Fixed  9/10/3   OK                                   81,007            103    ~1s
+   Counted Fixed  9/20/3   OK                                   170,317           113    ~1s
+   Counted Fixed  9/50/3   OK                                   438,247           143    ~1s
+   Counted Fixed 20/50/5   OK                                   7,617,773         246    12s
+(Compare: individual-process FixedSanta at 9/10/3 did not finish in 30m; TronoSanta at
+ 9/10/3 took 22m58s to find the bug.)
+
+Plain-TLA+ rewrite for the post (2026-12-23, ~10:00)
+---------------------------------------------------
+SantaSimple.tla rewritten to match the post text (santa "sleeping", hut/sleigh/stuck/study,
+DeliverToys / InviteElves / BackToSleep / ReindeerReturns / ElfGetsStuck, invariants
+SleighReady / StudyReady, literal 9/10/3).
+   SantaSimple            9/10/3  OK                       84 distinct states, depth 17   <1s
+
+CountedSanta.tla: positions renamed (santa "sleeping"/"delivering"/"consulting", reindeer
+"hut"/"sleigh", elves "stuck"/"study"); delivering/consulting flags dropped (Santa's position
+says it now); invariants renamed SleighReady / StudyReady; added Released / SpecImmediate.
+   config                     spec           result                                   distinct states   depth  wall
+   CountedTrono.cfg           Spec           StudyReady VIOLATED                      2,048 (partial)   19     <1s
+   CountedTronoSleigh.cfg     Spec           SleighReady VIOLATED, 23-state trace     5,400 (partial)   24     ~1s
+   CountedTronoImmediate.cfg  SpecImmediate  OK                                       33,597            90     <1s
+   CountedFixed.cfg           Spec           OK                                       81,007            103    ~1s
+SleighReady trace (9/10/3): 9x vacation->return, 9x return (8 to hut, 9th wakes Santa),
+S_sleep, S_check (V reindeerWait 8), S_harness (V harness 9), S_deliver. At that point:
+hut 8, harness 1, sleigh 0 -- Santa is delivering with zero reindeer.
+
+Trono's ACTUAL code (2026-12-23, ~10:50) -- SantaTrono.tla
+---------------------------------------------------------
+Rebuilt from the appendix of Trono's paper (the earlier models followed Ben-Ari's outline,
+whose elf half -- Invite_In / Consult / Show_Out -- is Ben-Ari's simplification). Trono's elves
+use a counting semaphore only_elves = 3, then santa_signal, and Santa answers them ONE AT A
+TIME: V(problem); answer; V(elf_done), x3. Semaphores in one function sem[...], Trono's names.
+Invariants: SleighOK (delivering => all 9 past P(sleigh)), QuestionOK (answering => some elf
+has asked and not yet been answered: e["asked"] > sem["elfDone"]). Fix = "another pair of
+semaphores": harnessed (reindeer V after P(sleigh), Santa waits for 9) and asked (elf V after
+P(problem), Santa P(asked) before answering). TLC deadlock checking on (default) in all runs.
+   config / size                    result                                  distinct states  depth  wall
+   SantaTrono 9/10/3 (both invs)    QuestionOK VIOLATED, 13-state trace     685 (partial)           <1s
+   SantaTrono 9/10/3 SleighOK only  SleighOK VIOLATED, 23-state trace       3,312 (partial)         <1s
+   SantaTrono 3/3/2                 SleighOK VIOLATED                       180 (partial)           ~1s
+   SantaTronoImmediate 9/10/3       OK                                      14,078           113    ~1s
+   SantaFixed 3/3/2                 OK                                      2,143            60     <1s
+   SantaFixed 9/10/3                OK                                      68,253           122    ~1s
+   SantaFixed 9/50/3                OK (same as 9/10/3: only_elves caps it) 68,253           122    ~1s
+   SantaFixed 20/50/5               OK                                      3,222,910               6s
+SantaSimple / SantaTrono invariants renamed to match the post (SleighOK / StudyOK / QuestionOK).

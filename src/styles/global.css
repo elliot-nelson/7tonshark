@@ -521,3 +521,473 @@ main {
 		max-width: 320px;
 	}
 }
+
+/* ------------------------------------------------------------------------
+   Raft figures: interactive diagrams (src/components/RaftFigure.astro).
+   Wider than the text column; everything inside is redrawn from a
+   simulation trace, so these are just the paints.
+   ------------------------------------------------------------------------ */
+.raft {
+	--raft-leader: var(--accent);
+	--raft-vote: #e08a00;
+	--raft-ok: #2f9e44;
+	--raft-bad: #d64545;
+	--raft-surface: #ffffff;
+	width: min(960px, calc(100vw - 2rem));
+	margin: 2.5rem 0 2.5rem calc((100% - min(960px, calc(100vw - 2rem))) / 2);
+}
+.raft-figure {
+	background: var(--raft-surface);
+	border: 1px solid var(--rule);
+	border-radius: 12px;
+	padding: 0.75rem 1rem 0.65rem;
+}
+.raft figcaption {
+	max-width: var(--measure);
+	margin: 0.75rem auto 0;
+	padding-inline: 1.5rem;
+	color: var(--fg-muted);
+	font-size: 0.875rem;
+	line-height: 1.5;
+}
+.raft-fallback {
+	margin: 0;
+	padding: 2rem 0;
+	text-align: center;
+	color: var(--fg-muted);
+	font-size: 0.9rem;
+}
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* Controls */
+.raft-params,
+.raft-transport {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 1.25rem;
+	font-size: 0.8125rem;
+}
+.raft-params {
+	padding-bottom: 0.65rem;
+	margin-bottom: 0.65rem;
+	border-bottom: 1px solid var(--rule);
+}
+.raft-transport {
+	gap: 0.75rem;
+}
+.raft-label {
+	color: var(--fg-muted);
+	margin-right: 0.35rem;
+}
+.raft-stepper,
+.raft-segmented {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+}
+.raft-stepper output {
+	min-width: 1.5ch;
+	text-align: center;
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--fg-strong);
+}
+.raft-btn {
+	font: inherit;
+	color: var(--fg);
+	background: var(--raft-surface);
+	border: 1px solid var(--rule);
+	border-radius: 6px;
+	padding: 0.2rem 0.6rem;
+	line-height: 1.4;
+	cursor: pointer;
+}
+.raft-stepper .raft-btn {
+	width: 1.75rem;
+	padding-inline: 0;
+}
+.raft-btn:hover:not(:disabled) {
+	border-color: var(--fg-muted);
+}
+.raft-btn:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.raft-btn[aria-pressed="true"] {
+	background: var(--fg-strong);
+	border-color: var(--fg-strong);
+	color: var(--bg);
+}
+.raft-segmented .raft-btn + .raft-btn {
+	margin-left: -0.3rem;
+}
+.raft-segmented .raft-btn:first-of-type {
+	border-radius: 6px 0 0 6px;
+}
+.raft-segmented .raft-btn:last-of-type {
+	border-radius: 0 6px 6px 0;
+}
+.raft-action {
+	border-color: var(--fg-muted);
+	font-weight: 500;
+}
+.raft :focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.raft-play {
+	flex: none;
+	width: 2rem;
+	height: 2rem;
+	border-radius: 50%;
+	border: none;
+	background: var(--fg-strong);
+	display: grid;
+	place-items: center;
+	cursor: pointer;
+}
+.raft-play svg {
+	width: 0.8rem;
+	height: 0.8rem;
+	fill: var(--bg);
+}
+.raft-play .i-pause,
+.raft-figure.is-playing .raft-play .i-play {
+	display: none;
+}
+.raft-figure.is-playing .raft-play .i-pause {
+	display: inline;
+}
+.raft-scrub {
+	flex: 1 1 12rem;
+	accent-color: var(--fg-strong);
+}
+.raft-time {
+	min-width: 4.5rem;
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--fg-muted);
+}
+.raft-speed select {
+	font: inherit;
+	color: var(--fg);
+	background: var(--raft-surface);
+	border: 1px solid var(--rule);
+	border-radius: 6px;
+	padding: 0.15rem 0.3rem;
+}
+
+/* The drawing. On phones it keeps a readable size and scrolls sideways. */
+.raft-scroll {
+	overflow-x: auto;
+	margin: 0.5rem -0.25rem 0;
+}
+.raft-svg {
+	display: block;
+	width: 100%;
+	min-width: 640px;
+	height: auto;
+	font-family: var(--font-sans);
+	user-select: none;
+}
+.raft-svg text {
+	fill: var(--fg);
+}
+.raft-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem 1.1rem;
+	margin-top: 0.35rem;
+	font-size: 0.75rem;
+	color: var(--fg-muted);
+}
+.raft-legend span {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+}
+.raft-legend svg {
+	width: 0.75rem;
+	height: 0.75rem;
+}
+.raft-hint {
+	margin-left: auto;
+	color: var(--fg);
+}
+
+/* Network */
+.raft .edge {
+	stroke: var(--rule);
+	stroke-width: 1.5;
+}
+.raft .edge.is-down {
+	stroke-dasharray: 3 5;
+}
+.raft .edge.is-cut {
+	stroke: var(--raft-bad);
+	stroke-opacity: 0.45;
+	stroke-dasharray: 2 6;
+}
+
+/* Servers */
+.raft .node .body {
+	fill: var(--raft-surface);
+	stroke: var(--fg-strong);
+	stroke-width: 1.5;
+	transition: fill 0.2s, stroke 0.2s;
+}
+.raft .node text {
+	text-anchor: middle;
+}
+.raft .node .name {
+	font-size: 13px;
+	font-weight: 600;
+}
+.raft .node .term {
+	font-size: 9.5px;
+	fill: var(--fg-muted);
+}
+.raft .node .kv {
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	paint-order: stroke;
+	stroke: var(--raft-surface);
+	stroke-width: 4px;
+	stroke-linejoin: round;
+}
+.raft .node .votes {
+	font-size: 10.5px;
+	font-weight: 500;
+	fill: var(--raft-vote);
+}
+.raft .node .timer {
+	fill: none;
+	stroke: var(--fg-muted);
+	stroke-width: 2.5;
+	stroke-linecap: round;
+}
+.raft .node .timer.is-low {
+	stroke: var(--raft-vote);
+}
+.raft .role-leader .body {
+	fill: var(--raft-leader);
+	stroke: var(--accent-visited);
+	stroke-width: 3;
+}
+.raft .role-leader .name,
+.raft .role-leader .term {
+	fill: #fff;
+}
+.raft .role-candidate .body {
+	fill: #fff4dd;
+	stroke: var(--raft-vote);
+	stroke-width: 2.5;
+}
+.raft .role-down .body {
+	fill: var(--bg-subtle);
+	stroke: #b9b6ac;
+	stroke-dasharray: 4 3;
+}
+.raft .role-down .name,
+.raft .role-down .term {
+	fill: #9a978e;
+}
+.raft .node[role="button"] {
+	cursor: pointer;
+	outline: none;
+}
+.raft .node[role="button"]:hover .body {
+	stroke-width: 3.5;
+}
+.raft .node[role="button"]:focus-visible .body {
+	stroke: var(--accent);
+	stroke-width: 4;
+}
+
+/* Messages */
+.raft-msgs circle {
+	stroke: var(--raft-surface);
+	stroke-width: 1.5;
+}
+.raft .m-append { fill: var(--raft-leader); }
+.raft .m-hb { fill: var(--raft-leader); fill-opacity: 0.45; stroke: none; }
+.raft .m-ack { fill: var(--raft-surface); stroke: var(--raft-leader); }
+.raft .m-nack { fill: var(--raft-surface); stroke: var(--raft-bad); }
+.raft .m-vote,
+.raft .m-granted { fill: var(--raft-vote); }
+.raft .m-denied { fill: var(--raft-surface); stroke: var(--raft-vote); }
+.raft .m-request { fill: var(--fg-strong); }
+.raft .m-reply { fill: var(--raft-ok); }
+.raft .m-redirect { fill: var(--raft-surface); stroke: #8a877f; }
+.raft .m-stale { fill: var(--raft-bad); }
+.raft .m-lost {
+	stroke: var(--raft-bad);
+	stroke-width: 2;
+	stroke-linecap: round;
+	fill: none;
+}
+.raft-msgs text {
+	text-anchor: middle;
+	font-family: var(--font-mono);
+	paint-order: stroke;
+	stroke: var(--raft-surface);
+	stroke-width: 3px;
+	stroke-linejoin: round;
+}
+.raft .m-label {
+	font-size: 10.5px;
+}
+.raft .m-count {
+	font-size: 7.5px;
+	fill: #fff;
+	stroke: none;
+}
+
+/* Clients */
+.raft .client rect {
+	fill: var(--raft-surface);
+	stroke: var(--rule);
+	stroke-width: 1.5;
+}
+.raft .client.is-pending rect {
+	stroke: var(--fg-strong);
+	stroke-dasharray: 4 3;
+}
+.raft .client.is-done rect {
+	stroke: var(--raft-ok);
+}
+.raft .client.is-stale rect {
+	fill: #fdeceb;
+	stroke: var(--raft-bad);
+}
+.raft .client .cname {
+	font-size: 12px;
+	font-weight: 600;
+}
+.raft .client .cop {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	white-space: pre;
+}
+.raft .client.is-stale .cop {
+	fill: var(--raft-bad);
+}
+
+/* Panels */
+.raft .panel-title {
+	font-size: 12px;
+	font-weight: 600;
+	fill: var(--fg-strong);
+}
+.raft .panel-note {
+	font-size: 10.5px;
+	fill: var(--fg-muted);
+}
+.raft .log-name,
+.raft .hist-name {
+	font-size: 11.5px;
+	font-weight: 500;
+}
+.raft .log-row.role-leader .log-name {
+	fill: var(--accent-visited);
+	font-weight: 600;
+}
+.raft .log-row.role-down {
+	opacity: 0.4;
+}
+.raft .log-row rect {
+	stroke-width: 1;
+}
+.raft .log-row rect.is-pending {
+	stroke-dasharray: 3 2;
+}
+.raft .log-cell,
+.raft .log-index {
+	font-family: var(--font-mono);
+	text-anchor: middle;
+}
+.raft .log-cell {
+	font-size: 10px;
+}
+.raft .log-index {
+	font-size: 9px;
+	fill: var(--fg-muted);
+}
+.raft .hist-hit {
+	fill: transparent;
+	cursor: pointer;
+}
+.raft .hist-cut {
+	fill: var(--raft-bad);
+	fill-opacity: 0.07;
+	pointer-events: none;
+}
+.raft .hist-tick {
+	stroke: #efede7;
+}
+.raft .hist-tick-label {
+	font-size: 9.5px;
+	fill: var(--fg-muted);
+	text-anchor: middle;
+	font-variant-numeric: tabular-nums;
+}
+.raft .hist-marker {
+	stroke-width: 1.25;
+	pointer-events: none;
+}
+.raft .hist-marker-label {
+	font-size: 10px;
+	font-weight: 500;
+	pointer-events: none;
+}
+.raft .k-leader { stroke: var(--raft-leader); fill: var(--accent-visited); }
+.raft .k-crash,
+.raft .k-restart { stroke: var(--fg-muted); fill: var(--fg-muted); stroke-dasharray: 3 3; }
+.raft .k-partition { stroke: var(--raft-bad); fill: var(--raft-bad); }
+.raft .k-heal { stroke: var(--raft-ok); fill: var(--raft-ok); }
+.raft text.hist-marker-label { stroke: none; }
+.raft .op {
+	stroke-width: 1.25;
+	pointer-events: none;
+}
+.raft .op-set {
+	fill: #cfe8fb;
+	stroke: #4aa8e0;
+}
+.raft .op-get {
+	fill: var(--raft-surface);
+	stroke: var(--fg-strong);
+}
+.raft .op.is-pending {
+	stroke-dasharray: 3 2;
+	fill-opacity: 0.4;
+}
+.raft .op.is-stale {
+	fill: #fbd3d3;
+	stroke: var(--raft-bad);
+	stroke-width: 2;
+}
+.raft .op-label {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	pointer-events: none;
+}
+.raft .playhead {
+	stroke: var(--fg-strong);
+	stroke-width: 1.5;
+	pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.raft .node .body {
+		transition: none;
+	}
+}

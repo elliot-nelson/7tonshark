@@ -4,6 +4,9 @@ import { unified } from "@astrojs/markdown-remark";
 import mdx from "@astrojs/mdx";
 import sitemap from "@astrojs/sitemap";
 import pagefind from "astro-pagefind";
+// TLA+ grammars from tlaplus/vscode-tlaplus (MIT) -- see src/shiki/README.md
+import tlaplus from "./src/shiki/tlaplus.tmLanguage.json" with { type: "json" };
+import tlaplusCfg from "./src/shiki/tlaplus-cfg.tmLanguage.json" with { type: "json" };
 
 // https://astro.build/config
 export default defineConfig({
@@ -19,6 +22,10 @@ export default defineConfig({
 		shikiConfig: {
 			theme: "night-owl",
 			wrap: false,
+			langs: [
+				{ ...tlaplus, name: "tla", aliases: ["tlaplus"] },
+				{ ...tlaplusCfg, name: "tla-cfg" },
+			],
 		},
 	},
 	integrations: [mdx(), sitemap(), pagefind()],
